@@ -58,6 +58,15 @@ enum Commands {
     },
 }
 
+fn print_farewell() {
+    println!(
+        "\n{}",
+        style("🐦 Flying off! Happy timeline scrolling! 🚀")
+            .color256(39)
+            .bold()
+    );
+}
+
 struct TwitterDownloaderCLI {
     downloader: TwitterDownloader,
 }
@@ -233,12 +242,7 @@ impl TwitterDownloaderCLI {
 
             match choice_res {
                 Ok("Exit") | Err(_) => {
-                    println!(
-                        "\n{}",
-                        style("🐦 Flying off! Happy timeline scrolling! 🚀")
-                            .color256(39)
-                            .bold()
-                    );
+                    print_farewell();
                     std::process::exit(0);
                 }
                 Ok("Download a video") => {
@@ -253,6 +257,36 @@ impl TwitterDownloaderCLI {
                     println!();
                 }
                 _ => {}
+            }
+        }
+    }
+
+    /// Downloads one video, prints the outcome, and returns whether it succeeded.
+    fn run_download(&self, url: &str, output: Option<&str>, quality: &str) -> bool {
+        let start_time = Instant::now();
+        match self.downloader.download_video(url, output, quality) {
+            Ok(output_path) => {
+                println!(
+                    "\n{} Video successfully downloaded to: {}",
+                    style("✔").bold().color256(39),
+                    style(&output_path).bold()
+                );
+                println!("(took {:.2} seconds)", start_time.elapsed().as_secs_f64());
+
+                match UpdateChecker::new(VERSION).check_for_update() {
+                    Some(latest) => println!(
+                        "{} A new version is available: {}! Run {} to upgrade.\n",
+                        style("🔔 Notification:").bold().color256(220),
+                        style(format!("v{}", latest)).bold().color256(39),
+                        style("twitdl update").bold().color256(39)
+                    ),
+                    None => println!(),
+                }
+                true
+            }
+            Err(e) => {
+                println!("\n{} {}", style("❌").bold().red(), e);
+                false
             }
         }
     }
@@ -313,36 +347,7 @@ impl TwitterDownloaderCLI {
             url
         );
 
-        let start_time = Instant::now();
-        match self
-            .downloader
-            .download_video(&url, output.as_deref(), quality)
-        {
-            Ok(output_path) => {
-                let duration = start_time.elapsed().as_secs_f64();
-                println!(
-                    "\n{} Video successfully downloaded to: {}",
-                    style("✔").bold().color256(39),
-                    style(&output_path).bold()
-                );
-                println!("(took {:.2} seconds)", duration);
-
-                let checker = UpdateChecker::new(VERSION);
-                if let Some(latest) = checker.check_for_update() {
-                    println!(
-                        "{} A new version is available: {}! Run {} to upgrade.\n",
-                        style("🔔 Notification:").bold().color256(220),
-                        style(format!("v{}", latest)).bold().color256(39),
-                        style("twitdl update").bold().color256(39)
-                    );
-                } else {
-                    println!();
-                }
-            }
-            Err(e) => {
-                println!("\n{} {}", style("❌").bold().red(), e);
-            }
-        }
+        self.run_download(&url, output.as_deref(), quality);
     }
 
     fn get_tweet_url(&self) -> Option<String> {
@@ -373,12 +378,11 @@ impl TwitterDownloaderCLI {
     fn show_info(&self) {
         println!();
         println!(" {}", style("About 𝕏 Video Downloader").bold().white());
-        println!("A minimal, elegant command-line tool to download videos from Twitter/X.");
+        println!("A command-line tool to download videos from Twitter/X.");
         println!();
         println!("{}", style("Features:").bold());
         println!("  • Multiple quality settings (Best, Medium, Low)");
-        println!("  • Custom output filenames and directory resolving");
-        println!("  • Clean and graceful execution interrupt handling");
+        println!("  • Custom output path");
         println!("  • Built-in update checker & Homebrew upgrade support (`twitdl update`)");
         println!();
         println!("{}", style("Repository:").bold());
@@ -407,16 +411,9 @@ fn main() {
     let cli = TwitterDownloaderCLI::new();
 
     let _ = ctrlc::set_handler(|| {
-        println!(
-            "\n{}",
-            style("🐦 Flying off! Happy timeline scrolling! 🚀")
-                .color256(39)
-                .bold()
-        );
+        print_farewell();
         std::process::exit(0);
     });
-
-    // Handle subcommands or update flag
     if args.update {
         let code = cli.handle_update(false);
         std::process::exit(code);
@@ -442,7 +439,6 @@ fn main() {
         }
 
         if !args.guide {
-            // Direct download mode
             println!(
                 "{} {}",
                 style("𝕏 Video Downloader").bold().white(),
@@ -465,43 +461,10 @@ fn main() {
             );
 
             let quality = args.quality.as_deref().unwrap_or("best");
-            let start_time = Instant::now();
-
-            match cli
-                .downloader
-                .download_video(url, args.output.as_deref(), quality)
-            {
-                Ok(output_path) => {
-                    let duration = start_time.elapsed().as_secs_f64();
-                    println!(
-                        "\n{} Video successfully downloaded to: {}",
-                        style("✔").bold().color256(39),
-                        style(&output_path).bold()
-                    );
-                    println!("(took {:.2} seconds)", duration);
-
-                    let checker = UpdateChecker::new(VERSION);
-                    if let Some(latest) = checker.check_for_update() {
-                        println!(
-                            "{} A new version is available: {}! Run {} to upgrade.\n",
-                            style("🔔 Notification:").bold().color256(220),
-                            style(format!("v{}", latest)).bold().color256(39),
-                            style("twitdl update").bold().color256(39)
-                        );
-                    } else {
-                        println!();
-                    }
-                    std::process::exit(0);
-                }
-                Err(e) => {
-                    println!("\n{} {}", style("❌").bold().red(), e);
-                    std::process::exit(1);
-                }
-            }
+            let succeeded = cli.run_download(url, args.output.as_deref(), quality);
+            std::process::exit(if succeeded { 0 } else { 1 });
         }
     }
-
-    // Interactive guided mode (fallback)
     cli.show_welcome();
     cli.main_menu();
 }

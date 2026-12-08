@@ -3,7 +3,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const CACHE_EXPIRATION_SECONDS: u64 = 86400; // 24 hours
+const CACHE_EXPIRATION_SECONDS: u64 = 24 * 60 * 60;
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 struct CacheData {
@@ -40,7 +40,6 @@ impl UpdateChecker {
             cache_dir.push("twitdl");
             cache_dir
         } else {
-            // Fallback to home cache directory
             let mut path = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
             path.push(".cache");
             path.push("twitdl");
@@ -56,16 +55,31 @@ impl UpdateChecker {
             .collect()
     }
 
-    pub fn check_for_update(&self) -> Option<String> {
-        let now = SystemTime::now()
+    fn now_secs() -> u64 {
+        SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs())
-            .unwrap_or(0);
+            .unwrap_or(0)
+    }
+
+    fn write_cache(&self, latest_version: &str, now: u64) {
+        let cache_data = CacheData {
+            latest_version: latest_version.to_string(),
+            last_check: now,
+        };
+        if let Some(parent) = self.cache_file.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if let Ok(json_str) = serde_json::to_string(&cache_data) {
+            let _ = fs::write(&self.cache_file, json_str);
+        }
+    }
+
+    pub fn check_for_update(&self) -> Option<String> {
+        let now = Self::now_secs();
 
         let mut cached_version: Option<String> = None;
         let mut last_check: u64 = 0;
-
-        // Try reading cache
         if self.cache_file.exists() {
             if let Ok(content) = fs::read_to_string(&self.cache_file) {
                 if let Ok(cache) = serde_json::from_str::<CacheData>(&content) {
@@ -74,22 +88,10 @@ impl UpdateChecker {
                 }
             }
         }
-
-        // Check GitHub if cache is expired or missing
-        if cached_version.is_none() || (now - last_check) > CACHE_EXPIRATION_SECONDS {
+        if cached_version.is_none() || now.saturating_sub(last_check) > CACHE_EXPIRATION_SECONDS {
             if let Some(latest_version) = self.fetch_latest_version_from_github() {
-                cached_version = Some(latest_version.clone());
-                // Write to cache
-                let cache_data = CacheData {
-                    latest_version,
-                    last_check: now,
-                };
-                if let Some(parent) = self.cache_file.parent() {
-                    let _ = fs::create_dir_all(parent);
-                }
-                if let Ok(json_str) = serde_json::to_string(&cache_data) {
-                    let _ = fs::write(&self.cache_file, json_str);
-                }
+                self.write_cache(&latest_version, now);
+                cached_version = Some(latest_version);
             }
         }
 
@@ -109,21 +111,7 @@ impl UpdateChecker {
             .fetch_latest_version_from_github()
             .ok_or_else(|| "Failed to fetch latest version from GitHub".to_string())?;
 
-        // Write to cache
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-        let cache_data = CacheData {
-            latest_version: latest_version.clone(),
-            last_check: now,
-        };
-        if let Some(parent) = self.cache_file.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        if let Ok(json_str) = serde_json::to_string(&cache_data) {
-            let _ = fs::write(&self.cache_file, json_str);
-        }
+        self.write_cache(&latest_version, Self::now_secs());
 
         let current = Self::parse_version(&self.current_version);
         let latest = Self::parse_version(&latest_version);

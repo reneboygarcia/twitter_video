@@ -1,7 +1,5 @@
 scan:
   skip-dirs:
-    - venv
-    - .venv
     - build
     - dist
     - target
