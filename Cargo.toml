@@ -4,6 +4,9 @@ version = "0.2.8"
 edition = "2021"
 description = "An interactive and command-line tool to download videos from Twitter/X"
 authors = ["Rene Boy Garcia"]
+license = "MIT"
+repository = "https://github.com/reneboygarcia/twitter_video"
+readme = "README.md"
 
 [dependencies]
 clap = { version = "4.5", features = ["derive"] }

@@ -118,6 +118,12 @@ Developer workflows are defined in the [Makefile](Makefile).
 
 ---
 
+## License
+
+MIT. See [LICENSE](LICENSE).
+
+---
+
 ## Author
 
 [Reneboy Garcia](https://github.com/reneboygarcia)

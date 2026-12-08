@@ -12,6 +12,9 @@ on:
       - 'Formula/**'
       - '.github/workflows/homebrew-core-audit.yml'
 
+permissions:
+  contents: read
+
 jobs:
   audit-formula:
     runs-on: macos-latest
