@@ -7,7 +7,7 @@ use inquire::{
 };
 use std::io;
 use std::time::Instant;
-use twitdl::downloader::TwitterDownloader;
+use twitdl::downloader::{cleanup_interrupted_download, TwitterDownloader};
 use twitdl::update_checker::UpdateChecker;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -411,6 +411,7 @@ fn main() {
     let cli = TwitterDownloaderCLI::new();
 
     let _ = ctrlc::set_handler(|| {
+        cleanup_interrupted_download();
         print_farewell();
         std::process::exit(0);
     });
