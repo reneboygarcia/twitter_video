@@ -2,7 +2,7 @@
 
 ## Supported Versions
 
-Only the latest release of `twitter_video_dl` (via the `twitdl` executable) is actively supported with security updates and patches. Please ensure you are running the most recent version before reporting a vulnerability.
+Only the latest release of `twitdl` is actively supported with security updates and patches. Please ensure you are running the most recent version before reporting a vulnerability.
 
 | Version | Supported |
 | ------- | --------- |

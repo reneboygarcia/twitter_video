@@ -1,10 +1,9 @@
 use chrono::Local;
 use serde::Deserialize;
 use std::fs;
-use std::io::{BufReader, Read};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex};
 
 const DEFAULT_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36";
 
@@ -27,15 +26,12 @@ pub fn normalize_path(path: &Path) -> PathBuf {
     components.iter().collect()
 }
 
-#[allow(dead_code)]
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize)]
 struct ProgressJson {
     status: Option<String>,
     downloaded_bytes: Option<u64>,
     total_bytes: Option<u64>,
     total_bytes_estimate: Option<u64>,
-    speed: Option<f64>,
-    eta: Option<u64>,
 }
 
 #[derive(Deserialize, Debug)]
@@ -62,8 +58,6 @@ impl Drop for CleanupGuard {
     fn drop(&mut self) {
         if self.active {
             let _ = fs::remove_file(&self.path);
-
-            // Try clean up different variations of .part files
             let part_path1 = self.path.with_extension("mp4.part");
             let _ = fs::remove_file(&part_path1);
 
@@ -73,15 +67,8 @@ impl Drop for CleanupGuard {
     }
 }
 
-pub struct TwitterDownloader {
-    quality_settings: std::collections::HashMap<String, (&'static str, &'static str)>,
-}
-
-impl Default for TwitterDownloader {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+#[derive(Default)]
+pub struct TwitterDownloader;
 
 pub fn clean_input(raw: &str) -> String {
     let mut s = raw.trim();
@@ -169,24 +156,7 @@ pub fn is_twitter_url(url: &str) -> bool {
 
 impl TwitterDownloader {
     pub fn new() -> Self {
-        let mut quality_settings = std::collections::HashMap::new();
-        quality_settings.insert(
-            "best".to_string(),
-            (
-                "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
-                "mp4",
-            ),
-        );
-        quality_settings.insert(
-            "medium".to_string(),
-            (
-                "worstvideo[height>=480][ext=mp4]+worstaudio[ext=m4a]/worst[height>=480][ext=mp4]",
-                "mp4",
-            ),
-        );
-        quality_settings.insert("low".to_string(), ("worst[ext=mp4]", "mp4"));
-
-        Self { quality_settings }
+        Self
     }
 
     pub fn get_quality_options(quality: &str) -> Option<(&'static str, &'static str)> {
@@ -243,7 +213,6 @@ impl TwitterDownloader {
             });
 
         if let Ok(mut file) = file_res {
-            use std::io::Write;
             let timestamp = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
             let _ = writeln!(file, "{} - INFO - {}", timestamp, msg);
         }
@@ -338,6 +307,18 @@ impl TwitterDownloader {
         Ok(tweet_id.to_string())
     }
 
+    fn default_output_path(&self, downloads_dir: &Path, tweet_id: &str) -> Result<PathBuf, String> {
+        let resolved_path =
+            normalize_path(&downloads_dir.join(format!("twitter_video_{}.mp4", tweet_id)));
+        if !self.is_safe_path(&resolved_path) {
+            return Err(format!(
+                "Write safety violation: Default output path '{}' is a restricted system location.",
+                resolved_path.display()
+            ));
+        }
+        Ok(resolved_path)
+    }
+
     pub fn get_output_path(&self, url: &str, output: Option<&str>) -> Result<PathBuf, String> {
         let clean_url = sanitize_url_input(url);
         let downloads_dir = self.get_downloads_dir();
@@ -347,15 +328,7 @@ impl TwitterDownloader {
         if let Some(out_raw) = output {
             let cleaned_str = clean_input(out_raw);
             if cleaned_str.is_empty() {
-                let default_path = downloads_dir.join(format!("twitter_video_{}.mp4", tweet_id));
-                let resolved_path = normalize_path(&default_path);
-                if !self.is_safe_path(&resolved_path) {
-                    return Err(format!(
-                        "Write safety violation: Default output path '{}' is a restricted system location.",
-                        resolved_path.display()
-                    ));
-                }
-                return Ok(resolved_path);
+                return self.default_output_path(&downloads_dir, &tweet_id);
             }
 
             let custom_path = sanitize_path_input(out_raw);
@@ -373,15 +346,11 @@ impl TwitterDownloader {
             } else {
                 normalize_path(&downloads_dir.join(&custom_path))
             };
-
-            // Traversal check for relative paths
             if !is_absolute && !resolved_path.starts_with(&downloads_dir_normalized) {
                 return Err(
                     "Path traversal detected: path escapes downloads directory.".to_string()
                 );
             }
-
-            // Safety check against critical system directories
             if !self.is_safe_path(&resolved_path) {
                 return Err(format!(
                     "Write safety violation: Output path '{}' is a restricted system location.",
@@ -399,15 +368,7 @@ impl TwitterDownloader {
                 Ok(resolved_path)
             }
         } else {
-            let default_path = downloads_dir.join(format!("twitter_video_{}.mp4", tweet_id));
-            let resolved_path = normalize_path(&default_path);
-            if !self.is_safe_path(&resolved_path) {
-                return Err(format!(
-                    "Write safety violation: Default output path '{}' is a restricted system location.",
-                    resolved_path.display()
-                ));
-            }
-            Ok(resolved_path)
+            self.default_output_path(&downloads_dir, &tweet_id)
         }
     }
 
@@ -446,7 +407,6 @@ impl TwitterDownloader {
         }
 
         let quality_opts = Self::get_quality_options(quality)
-            .or_else(|| self.quality_settings.get(quality).copied())
             .ok_or_else(|| "Invalid quality setting".to_string())?;
 
         let mut child = Command::new("yt-dlp")
@@ -490,18 +450,16 @@ impl TwitterDownloader {
 
         let mut has_started = false;
 
-        // Safe cleanup guard setup
-        let cleanup_guard = Arc::new(Mutex::new(CleanupGuard {
+        let mut cleanup_guard = CleanupGuard {
             path: output_path.clone(),
             active: true,
-        }));
+        };
 
-        use std::io::BufRead;
         let mut line_buffer = Vec::new();
 
         while let Ok(n) = reader.read_until(b'\r', &mut line_buffer) {
             if n == 0 {
-                break; // EOF
+                break;
             }
             let line = String::from_utf8_lossy(&line_buffer);
             let trimmed = line.trim();
@@ -553,14 +511,12 @@ impl TwitterDownloader {
 
         if status.success() {
             if output_path.exists() {
-                // Disable cleanup guard since download succeeded
-                cleanup_guard.lock().unwrap().active = false;
+                cleanup_guard.active = false;
                 Ok(output_path.to_string_lossy().into_owned())
             } else {
                 Err("Download failed - output file not found".to_string())
             }
         } else {
-            // Read stderr for detailed error
             let mut stderr_msg = String::new();
             if let Some(mut stderr) = child.stderr.take() {
                 let _ = stderr.read_to_string(&mut stderr_msg);
@@ -593,8 +549,6 @@ impl TwitterDownloader {
 
         let info: VideoInfo = serde_json::from_slice(&output.stdout)
             .map_err(|e| format!("Could not parse metadata: {}", e))?;
-
-        // Filter formats to only include mp4
         let filtered_formats = info.formats.map(|formats| {
             formats
                 .into_iter()
