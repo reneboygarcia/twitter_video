@@ -20,7 +20,7 @@ A command-line tool written in Rust that downloads videos from Twitter and X usi
 - **Custom output path**: Save to your Downloads directory or to a path you specify.
 - **Update command**: `twitdl update` checks for a newer release and upgrades a Homebrew install.
 - **Shell completions**: Generates completion scripts for Zsh, Bash, Fish, and PowerShell.
-- **Write safety**: Refuses output paths in system directories and removes the partial file when a download fails.
+- **Write safety**: Refuses output paths in system directories and removes the partial file when a download fails or is interrupted with Ctrl+C.
 
 ---
 

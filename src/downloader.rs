@@ -4,6 +4,7 @@ use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Mutex;
 
 const DEFAULT_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36";
 
@@ -49,21 +50,54 @@ pub struct VideoInfo {
     pub formats: Option<Vec<VideoFormat>>,
 }
 
+/// Output path of the download in progress, so the Ctrl+C handler can clean up.
+static ACTIVE_OUTPUT: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+fn set_active_output(path: Option<PathBuf>) {
+    if let Ok(mut active) = ACTIVE_OUTPUT.lock() {
+        *active = path;
+    }
+}
+
+fn remove_partial_files(path: &Path) {
+    let _ = fs::remove_file(path);
+    let _ = fs::remove_file(path.with_extension("mp4.part"));
+    let _ = fs::remove_file(format!("{}.part", path.display()));
+}
+
+/// Removes the in-progress download's files. Called from the Ctrl+C handler,
+/// which exits the process without running destructors.
+pub fn cleanup_interrupted_download() {
+    let active = ACTIVE_OUTPUT.lock().ok().and_then(|path| path.clone());
+    if let Some(path) = active {
+        remove_partial_files(&path);
+    }
+}
+
+/// Removes the output and its `.part` files on drop unless disarmed.
 struct CleanupGuard {
     path: PathBuf,
     active: bool,
 }
 
+impl CleanupGuard {
+    fn new(path: PathBuf) -> Self {
+        set_active_output(Some(path.clone()));
+        Self { path, active: true }
+    }
+
+    fn disarm(&mut self) {
+        self.active = false;
+        set_active_output(None);
+    }
+}
+
 impl Drop for CleanupGuard {
     fn drop(&mut self) {
         if self.active {
-            let _ = fs::remove_file(&self.path);
-            let part_path1 = self.path.with_extension("mp4.part");
-            let _ = fs::remove_file(&part_path1);
-
-            let part_path2 = PathBuf::from(format!("{}.part", self.path.display()));
-            let _ = fs::remove_file(&part_path2);
+            remove_partial_files(&self.path);
         }
+        set_active_output(None);
     }
 }
 
@@ -450,10 +484,7 @@ impl TwitterDownloader {
 
         let mut has_started = false;
 
-        let mut cleanup_guard = CleanupGuard {
-            path: output_path.clone(),
-            active: true,
-        };
+        let mut cleanup_guard = CleanupGuard::new(output_path.clone());
 
         let mut line_buffer = Vec::new();
 
@@ -511,7 +542,7 @@ impl TwitterDownloader {
 
         if status.success() {
             if output_path.exists() {
-                cleanup_guard.active = false;
+                cleanup_guard.disarm();
                 Ok(output_path.to_string_lossy().into_owned())
             } else {
                 Err("Download failed - output file not found".to_string())

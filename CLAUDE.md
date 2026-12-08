@@ -89,7 +89,7 @@ This guide documents the development, build, test, and code style guidelines for
     *   Subprocess wrapper around system dependency `yt-dlp`.
     *   Reads stdout of `yt-dlp --progress-template "%(progress)j"` as JSON lines for real-time `indicatif` progress bar updates.
     *   Applies path traversal prevention and critical system directories blocklists.
-    *   Implements `CleanupGuard` utilizing Rust's `Drop` trait to remove the partial output file and its `.part` variants when a download fails.
+    *   Implements `CleanupGuard` utilizing Rust's `Drop` trait to remove the partial output file and its `.part` variants when a download fails. The Ctrl+C handler calls `cleanup_interrupted_download()` for the same cleanup, because `process::exit` skips `Drop`.
 *   **Update Checker Module (`src/update_checker.rs`)**:
     *   Checks for newer releases against the GitHub API.
     *   Caches update check status locally for 24 hours (`update_cache.json` in system caches dir).
